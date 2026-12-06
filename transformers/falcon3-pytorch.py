@@ -2,12 +2,10 @@
 # https://huggingface.co/tiiuae/Falcon3-1B-Base
 
 import json
-from pathlib import Path
 
 import torch
 from torch import nn
 from torch.nn import functional as F
-from huggingface_hub import constants
 from safetensors.torch import load_file
 from tokenizers import Tokenizer
 

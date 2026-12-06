@@ -2,52 +2,20 @@
 # https://huggingface.co/openai-community/gpt2
 
 import json
-import re
-from pathlib import Path
 
 import torch
 from torch import nn
 from torch.nn import functional as F
-from huggingface_hub import constants
 from safetensors.torch import load_file
+from tokenizers import Tokenizer
 
-from utilities import bpe, get_device, cached_file, bytes_to_unicode
+from utilities import get_device, cached_file
 
 
 PROMPT = "The process of making tea begins with"
 # MAX_NEW_TOKENS = 40
 MAX_NEW_TOKENS = 21
 MODEL_NAME = "models--openai-community--gpt2"
-
-
-class GPT2Tokenizer:
-    def __init__(self, vocab_file, merges_file):
-        self.encoder = json.loads(vocab_file.read_text(encoding="utf-8"))
-        self.decoder = {token_id: token for token, token_id in self.encoder.items()}
-        self.byte_encoder = bytes_to_unicode()
-        self.byte_decoder = {char: byte for byte, char in self.byte_encoder.items()}
-        merges = merges_file.read_text(encoding="utf-8").splitlines()[1:]
-        self.ranks = {tuple(line.split()): rank for rank, line in enumerate(merges)}
-        self.cache = {}
-        self.pattern = re.compile(
-            r"'s|'t|'re|'ve|'m|'ll|'d| ?\w+| ?[^\w\s]+\s*|\s+(?!\S)|\s+",
-            re.IGNORECASE,
-        )
-
-    def _bpe(self, token):
-        return bpe(token, self.ranks, self.cache)
-
-    def encode(self, text):
-        ids = []
-        for piece in re.findall(self.pattern, text):
-            encoded = "".join(self.byte_encoder[b] for b in piece.encode("utf-8"))
-            ids.extend(self.encoder[token] for token in self._bpe(encoded))
-        return ids
-
-    def decode(self, ids):
-        text = "".join(self.decoder[int(token_id)] for token_id in ids)
-        raw = bytearray(self.byte_decoder[char] for char in text)
-        return raw.decode("utf-8", errors="replace")
 
 
 class Conv1D(nn.Module):
@@ -180,13 +148,10 @@ def load_model(device):
 def main():
     device = get_device()
     print(f'Using device: {device}')
-    tokenizer = GPT2Tokenizer(
-        cached_file(MODEL_NAME, "vocab.json"),
-        cached_file(MODEL_NAME, "merges.txt")
-    )
+    tokenizer = Tokenizer.from_file(str(cached_file(MODEL_NAME, "tokenizer.json")))
     model = load_model(device)
     input_ids = torch.tensor(
-        [tokenizer.encode(PROMPT)],
+        [tokenizer.encode(PROMPT).ids],
         dtype=torch.long,
         device=device
     )

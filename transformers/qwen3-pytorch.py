@@ -2,101 +2,20 @@
 # https://huggingface.co/Qwen/Qwen3-0.6B-Base
 
 import json
-import unicodedata
-from pathlib import Path
 
-import regex
 import torch
 from torch import nn
 from torch.nn import functional as F
-from huggingface_hub import constants
 from safetensors.torch import load_file
+from tokenizers import Tokenizer
 
-from utilities import bpe, get_device, cached_file, bytes_to_unicode
+from utilities import get_device, cached_file
 
 
 PROMPT = "The process of making tea begins with"
 MAX_NEW_TOKENS = 25
 MODEL_ID = "Qwen/Qwen3-0.6B-Base"
 MODEL_NAME = f"models--{MODEL_ID.replace('/', '--')}"
-
-
-class QwenTokenizer:
-    """Small byte-level BPE tokenizer for the downloaded Qwen3 tokenizer files."""
-    def __init__(self, vocab_file, merges_file, tokenizer_config_file):
-        self.encoder = json.loads(vocab_file.read_text(encoding="utf-8"))
-        self.decoder = {token_id: token for token, token_id in self.encoder.items()}
-        self.byte_encoder = bytes_to_unicode()
-        self.byte_decoder = {char: byte for byte, char in self.byte_encoder.items()}
-
-        merge_lines = merges_file.read_text(encoding="utf-8").splitlines()[1:]
-        self.ranks = {
-            tuple(line.split()): rank for rank, line in enumerate(merge_lines) if line.strip()
-        }
-        tokenizer_config = json.loads(tokenizer_config_file.read_text(encoding="utf-8"))
-        added = tokenizer_config.get("added_tokens_decoder", {})
-        self.added_tokens = {
-            item["content"]: int(token_id) for token_id, item in added.items()
-        }
-        self.special_ids = {
-            int(token_id) for token_id, item in added.items() if item.get("special", False)
-        }
-        special_strings = sorted(self.added_tokens, key=len, reverse=True)
-        self.special_pattern = (
-            regex.compile("(" + "|".join(regex.escape(s) for s in special_strings) + ")")
-            if special_strings else None
-        )
-
-        # This is the Unicode-aware pre-tokenization expression in Qwen's tokenizer.json.
-        self.pattern = regex.compile(
-            r"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}|"
-            r" ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+"
-        )
-        self.cache = {}
-
-    def _bpe(self, token):
-        return bpe(token, self.ranks, self.cache)
-
-    def _encode_text(self, text):
-        text = unicodedata.normalize("NFC", text)
-        ids = []
-        for piece in self.pattern.findall(text):
-            byte_encoded = "".join(self.byte_encoder[b] for b in piece.encode("utf-8"))
-            ids.extend(self.encoder[token] for token in self._bpe(byte_encoded))
-        return ids
-
-    def encode(self, text):
-        if self.special_pattern is None:
-            return self._encode_text(text)
-
-        ids = []
-        pieces = self.special_pattern.split(text)
-        for piece in pieces:
-            if piece in self.added_tokens:
-                ids.append(self.added_tokens[piece])
-            else:
-                ids.extend(self._encode_text(piece))
-        return ids
-
-    def decode(self, token_ids, skip_special_tokens=True):
-        decoded = []
-        for token_id in token_ids:
-            token_id = int(token_id)
-            if skip_special_tokens and token_id in self.special_ids:
-                continue
-            if token_id in self.decoder:
-                decoded.append(self.decoder[token_id])
-            else:
-                token_string = next(
-                    (text for text, added_id in self.added_tokens.items() if added_id == token_id),
-                    None,
-                )
-                if token_string is not None:
-                    decoded.append(token_string)
-
-        byte_text = "".join(decoded)
-        raw = bytearray(self.byte_decoder[char] for char in byte_text)
-        return raw.decode("utf-8", errors="replace")
 
 
 class RMSNorm(nn.Module):
@@ -267,13 +186,9 @@ def main():
     device = torch.device(get_device())
     print(f"Using device: {device}")
 
-    tokenizer = QwenTokenizer(
-        cached_file(MODEL_NAME, "vocab.json"),
-        cached_file(MODEL_NAME, "merges.txt"),
-        cached_file(MODEL_NAME, "tokenizer_config.json"),
-    )
+    tokenizer = Tokenizer.from_file(str(cached_file(MODEL_NAME, "tokenizer.json")))
     model, config = load_model(device)
-    input_ids = torch.tensor([tokenizer.encode(PROMPT)], dtype=torch.long, device=device)
+    input_ids = torch.tensor([tokenizer.encode(PROMPT).ids], dtype=torch.long, device=device)
     print(f"Initial input_ids shape (batch x tokens): {input_ids.shape}")
 
     eos_token_id = config["eos_token_id"]
