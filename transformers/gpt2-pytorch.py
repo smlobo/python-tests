@@ -11,51 +11,13 @@ from torch.nn import functional as F
 from huggingface_hub import constants
 from safetensors.torch import load_file
 
-from utilities import bpe, get_device
+from utilities import bpe, get_device, cached_file, bytes_to_unicode
 
 
 PROMPT = "The process of making tea begins with"
 # MAX_NEW_TOKENS = 40
 MAX_NEW_TOKENS = 21
-CACHE_DIR = Path(constants.HF_HUB_CACHE) / "models--openai-community--gpt2"
-
-
-def cached_file(filename):
-    """Resolve a file from this repo's Hugging Face cache without network access."""
-    revision = (CACHE_DIR / "refs" / "main").read_text(encoding="utf-8").strip()
-    tree_file = CACHE_DIR / "trees" / f"{revision}.json"
-    tree = json.loads(tree_file.read_text(encoding="utf-8"))
-    try:
-        entry = tree["files"][filename]
-    except KeyError as exc:
-        raise FileNotFoundError(f"{filename} is not listed in the cached GPT-2 revision") from exc
-
-    # LFS files are stored by their content hash; small Git files use blob_id.
-    candidates = [entry.get("lfs_sha256"), entry.get("blob_id")]
-    for content_id in candidates:
-        if content_id:
-            path = CACHE_DIR / "blobs" / content_id
-            if path.is_file():
-                return path
-    raise FileNotFoundError(
-        f"{filename} is listed in the cached GPT-2 revision, but its blob is missing "
-        f"from {CACHE_DIR / 'blobs'}"
-    )
-
-
-def bytes_to_unicode():
-    """GPT-2's reversible mapping from bytes to printable Unicode chars."""
-    visible = list(range(ord("!"), ord("~") + 1))
-    visible += list(range(ord("¡"), ord("¬") + 1))
-    visible += list(range(ord("®"), ord("ÿ") + 1))
-    chars = visible[:]
-    extra = 0
-    for byte in range(256):
-        if byte not in visible:
-            visible.append(byte)
-            chars.append(256 + extra)
-            extra += 1
-    return {byte: chr(char) for byte, char in zip(visible, chars)}
+MODEL_NAME = "models--openai-community--gpt2"
 
 
 class GPT2Tokenizer:
@@ -191,8 +153,8 @@ class GPT2(nn.Module):
 
 
 def load_model(device):
-    config = json.loads(cached_file("config.json").read_text(encoding="utf-8"))
-    checkpoint = load_file(str(cached_file("model.safetensors")), device="cpu")
+    config = json.loads(cached_file(MODEL_NAME, "config.json").read_text(encoding="utf-8"))
+    checkpoint = load_file(str(cached_file(MODEL_NAME, "model.safetensors")), device="cpu")
     model = GPT2(config)
     expected_keys = model.state_dict().keys()
     weights = {
@@ -219,8 +181,8 @@ def main():
     device = get_device()
     print(f'Using device: {device}')
     tokenizer = GPT2Tokenizer(
-        cached_file("vocab.json"),
-        cached_file("merges.txt")
+        cached_file(MODEL_NAME, "vocab.json"),
+        cached_file(MODEL_NAME, "merges.txt")
     )
     model = load_model(device)
     input_ids = torch.tensor(

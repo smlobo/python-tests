@@ -12,49 +12,13 @@ from torch.nn import functional as F
 from huggingface_hub import constants
 from safetensors.torch import load_file
 
-from utilities import bpe, get_device
+from utilities import bpe, get_device, cached_file, bytes_to_unicode
 
 
-MODEL_ID = "Qwen/Qwen3-0.6B-Base"
 PROMPT = "The process of making tea begins with"
 MAX_NEW_TOKENS = 25
-MODEL_CACHE = Path(constants.HF_HUB_CACHE) / f"models--{MODEL_ID.replace('/', '--')}"
-
-
-def cached_file(filename):
-    """Find a file in this model's Hugging Face cache without downloading it."""
-    revision = (MODEL_CACHE / "refs" / "main").read_text(encoding="utf-8").strip()
-    tree_path = MODEL_CACHE / "trees" / f"{revision}.json"
-    tree = json.loads(tree_path.read_text(encoding="utf-8"))
-    try:
-        entry = tree["files"][filename]
-    except KeyError as exc:
-        raise FileNotFoundError(f"{filename} is not listed in the cached model revision") from exc
-
-    # Large Xet/LFS files use their SHA-256; smaller files use their Git blob ID.
-    for content_id in (entry.get("lfs_sha256"), entry.get("blob_id")):
-        if content_id:
-            path = MODEL_CACHE / "blobs" / content_id
-            if path.is_file():
-                return path
-    raise FileNotFoundError(
-        f"{filename} is listed in the model cache, but its blob is missing or incomplete"
-    )
-
-
-def bytes_to_unicode():
-    """Return Qwen/GPT-style reversible mapping from bytes to Unicode characters."""
-    visible = list(range(ord("!"), ord("~") + 1))
-    visible += list(range(ord("¡"), ord("¬") + 1))
-    visible += list(range(ord("®"), ord("ÿ") + 1))
-    chars = visible[:]
-    extra = 0
-    for byte in range(256):
-        if byte not in visible:
-            visible.append(byte)
-            chars.append(256 + extra)
-            extra += 1
-    return {byte: chr(char) for byte, char in zip(visible, chars)}
+MODEL_ID = "Qwen/Qwen3-0.6B-Base"
+MODEL_NAME = f"models--{MODEL_ID.replace('/', '--')}"
 
 
 class QwenTokenizer:
@@ -263,8 +227,8 @@ class Qwen3(nn.Module):
 
 
 def load_model(device):
-    config = json.loads(cached_file("config.json").read_text(encoding="utf-8"))
-    checkpoint = load_file(str(cached_file("model.safetensors")), device="cpu")
+    config = json.loads(cached_file(MODEL_NAME, "config.json").read_text(encoding="utf-8"))
+    checkpoint = load_file(str(cached_file(MODEL_NAME, "model.safetensors")), device="cpu")
     model = Qwen3(config)
     expected_keys = model.state_dict().keys()
     weights = {
@@ -286,6 +250,7 @@ def load_model(device):
     print(f'Model:')
     print(f'  layers: {len(model.layers)}')
     print(f'  dimension (hidden_size): {config["hidden_size"]}')
+    print(f'  max tokens (max_position_embeddings): {config["max_position_embeddings"]}')
     print(f'  token embedding (vocab_size x width(token_dim)): {model.embed_tokens}')
     print(f'  Attention heads: {model.layers[0].self_attn.num_heads}')
     print(f'  Attention head dim: {model.layers[0].self_attn.head_dim}')
@@ -303,9 +268,9 @@ def main():
     print(f"Using device: {device}")
 
     tokenizer = QwenTokenizer(
-        cached_file("vocab.json"),
-        cached_file("merges.txt"),
-        cached_file("tokenizer_config.json"),
+        cached_file(MODEL_NAME, "vocab.json"),
+        cached_file(MODEL_NAME, "merges.txt"),
+        cached_file(MODEL_NAME, "tokenizer_config.json"),
     )
     model, config = load_model(device)
     input_ids = torch.tensor([tokenizer.encode(PROMPT)], dtype=torch.long, device=device)
