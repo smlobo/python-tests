@@ -57,6 +57,7 @@ class Attention(nn.Module):
         q = self.q_proj(x).view(batch, length, self.num_heads, self.head_dim)
         k = self.k_proj(x).view(batch, length, self.num_key_value_heads, self.head_dim)
         v = self.v_proj(x).view(batch, length, self.num_key_value_heads, self.head_dim)
+
         if self.first_time:
             print(f'[{id(self)}] Attention before transpose; q: {q.shape}, kv: {k.shape}')
             self.first_time = False

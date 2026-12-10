@@ -72,12 +72,16 @@ class MLP(nn.Module):
         self.c_fc = Conv1D(width, 4 * width)
         # down projection
         self.c_proj = Conv1D(4 * width, width)
+        self.first_time = True
 
     def forward(self, x):
         hidden = self.c_fc(x)
         # hidden = 0.5 * hidden * (1.0 + torch.tanh(
         #     0.7978845608 * (hidden + 0.044715 * hidden.pow(3))
         # ))
+        if self.first_time:
+            print(f'[{id(self)}] MLP after up; before gelu: {hidden.shape}')
+            self.first_time = False
         hidden = F.gelu(hidden, approximate="tanh")
         return self.c_proj(hidden)
 

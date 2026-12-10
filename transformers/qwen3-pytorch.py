@@ -65,7 +65,7 @@ class Attention(nn.Module):
 
         if self.first_time:
             print(f'[{id(self)}] Attention before transpose; q: {q.shape}, kv: {k.shape}')
-        self.first_time = False
+            self.first_time = False
 
         # Qwen3 normalizes each query/key head before applying rotary positions.
         q = self.q_norm(q).transpose(1, 2)
